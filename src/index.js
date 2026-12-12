@@ -379,13 +379,28 @@ async function handleModal(interaction, env, ctx) {
     { name: "Besoin", value: f.besoin || "-", inline: false },
   ];
   if (f.contact) fields.push({ name: "Contact", value: f.contact, inline: false });
-  ctx.waitUntil(Promise.all([
-    discord(env, "POST", `/channels/${CHANNELS.staff}/messages`, { embeds: [{ title: "Nouvelle demande de contact", color: AMBRE, fields, timestamp: new Date().toISOString() }] }),
-    env.CT_WEBHOOK_URL
-      ? fetch(env.CT_WEBHOOK_URL, { method: "POST", headers: { "content-type": "application/json", "x-kx-secret": env.CT_WEBHOOK_SECRET ?? "" }, body: JSON.stringify({ source: "discord", discord_id: user.id, ...f }) })
-      : Promise.resolve(),
-  ]));
-  return reply({ content: "Merci, ta demande est bien arrivée. L'équipe K’X revient vers toi rapidement." }, true);
+  const envois = [
+    discord(env, "POST", `/channels/${CHANNELS.staff}/messages`, {
+      embeds: [{ title: "Nouvelle demande de contact", color: AMBRE, fields, timestamp: new Date().toISOString() }],
+    }),
+  ];
+  if (env.CT_WEBHOOK_URL) {
+    envois.push(fetch(env.CT_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-kx-secret": env.CT_WEBHOOK_SECRET ?? "" },
+      body: JSON.stringify({ source: "discord", discord_id: user.id, ...f }),
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    }));
+  }
+  ctx.waitUntil(Promise.allSettled(envois).then(resultats => {
+    const recu = resultats.some(r => r.status === "fulfilled" && r.value.ok);
+    const content = recu
+      ? "Merci, ta demande est bien arrivée. L’équipe K’X revient vers toi rapidement."
+      : "Impossible de confirmer la réception de ta demande. Contacte l’équipe sur Discord.";
+    return followUp(env, interaction, { content });
+  }));
+  return json({ type: 5, data: { flags: EPHEMERAL } });
 }
 
 // ------------------------------------------------------------ point d'entrée

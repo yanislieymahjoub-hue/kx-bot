@@ -30,6 +30,7 @@ function fixture(t, statut = null) {
     calls.push({ path, method: opts.method, body });
     if (path.startsWith('/webhooks/')) { replies.push(body); return Response.json({}); }
     if (failure && failure(path, opts)) return Response.json({ message: 'Denied' }, { status: 403 });
+    if (path === `/channels/${CHANNELS.staff}/messages` || path === '/contact') return Response.json({ id: 'contact' });
     if (path.endsWith('/roles') && opts.method === 'GET') return Response.json([{ id: 'role-b', name: 'Accès B' }, { id: 'admin-role', name: 'ADMIN' }, { id: 'alert-role', name: 'Alertes IA & Tech', permissions: '0', managed: false }]);
     if (path.endsWith('/channels') && opts.method === 'GET') return Response.json([]);
     if (path === `/channels/${CHANNELS.presente_toi}/messages`) return Response.json({ id: 'intro-1' });
@@ -46,7 +47,7 @@ function fixture(t, statut = null) {
     await Promise.all(tasks);
     return res.json();
   }
-  return { send, memory, calls, replies, fail(fn) { failure = fn; } };
+  return { send, env, memory, calls, replies, fail(fn) { failure = fn; } };
 }
 
 test('new members and clients can subscribe to public news without admission or FDE role', async t => {
@@ -189,4 +190,21 @@ test('only admitted members can read training, including old navigation buttons'
   assert.ok(catalog.data.embeds?.length);
   const lesson = await f.send(3, { custom_id: 'formation:api:0' });
   assert.ok(lesson.data.embeds?.[0].description.length > 300);
+});
+
+test('contact privé avec confirmation uniquement après réception par le staff ou la CT', async t => {
+  const f = fixture(t);
+  const contact = { custom_id: 'contact-modal', components: [] };
+  const response = await f.send(5, contact);
+  assert.deepEqual(response, { type: 5, data: { flags: 64 } });
+  assert.match(f.replies.at(-1).content, /bien arrivée/);
+  f.fail(path => path.includes('/channels/'));
+  await f.send(5, contact);
+  assert.match(f.replies.at(-1).content, /Impossible/);
+  f.env.CT_WEBHOOK_URL = 'https://ct.example/contact';
+  await f.send(5, contact);
+  assert.match(f.replies.at(-1).content, /bien arrivée/);
+  f.fail(() => { throw new Error('hors ligne'); });
+  await f.send(5, contact);
+  assert.match(f.replies.at(-1).content, /Impossible/);
 });
